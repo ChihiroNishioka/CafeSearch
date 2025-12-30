@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>近くのカフェを探す (徒歩5分圏内)</title>
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+     integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+     crossorigin=""/>
+    <style>
+        body { margin: 0; padding: 0; font-family: sans-serif; }
+        #map { height: 100vh; width: 100%; }
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 1000;
+            background: white;
+            padding: 10px;
+            border-radius: 5px;
+            box-shadow: 0 0 10px rgba(0,0,0,0.2);
+            text-align: center;
+        }
+        .loading { color: #666; }
+    </style>
+</head>
+<body>
+
+<div id="info">現在地を取得中...</div>
+<div id="map"></div>
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+     crossorigin=""></script>
+
+<script>
+    const map = L.map('map').setView([35.6895, 139.6917], 15); // デフォルトは東京
+    const infoDiv = document.getElementById('info');
+
+    // OpenStreetMapのタイルを表示
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: '&copy; <a href="http://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(map);
+
+    function findCafes(lat, lon) {
+        infoDiv.innerHTML = '<span class="loading">カフェを検索中...</span>';
+
+        // 徒歩5分 ≒ 400m
+        const radius = 400;
+
+        // Overpass API Query
+        const query = `
+            [out:json][timeout:25];
+            (
+              node["amenity"="cafe"](around:${radius},${lat},${lon});
+              way["amenity"="cafe"](around:${radius},${lat},${lon});
+              relation["amenity"="cafe"](around:${radius},${lat},${lon});
+            );
+            out center;
+        `;
+
+        const url = 'https://overpass-api.de/api/interpreter?data=' + encodeURIComponent(query);
+
+        fetch(url)
+            .then(response => response.json())
+            .then(data => {
+                const elements = data.elements;
+                if (elements.length === 0) {
+                    infoDiv.innerHTML = '徒歩5分圏内にカフェは見つかりませんでした。';
+                    return;
+                }
+
+                infoDiv.innerHTML = `徒歩5分圏内に ${elements.length} 件のカフェが見つかりました。`;
+
+                elements.forEach(element => {
+                    const lat = element.lat || element.center.lat;
+                    const lon = element.lon || element.center.lon;
+                    const name = element.tags.name || '名称不明のカフェ';
+                    const brand = element.tags.brand || '';
+
+                    const popupContent = `<b>${name}</b><br>${brand}`;
+
+                    L.marker([lat, lon])
+                        .addTo(map)
+                        .bindPopup(popupContent);
+                });
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                infoDiv.innerHTML = 'データの取得に失敗しました。';
+            });
+    }
+
+    function onLocationFound(e) {
+        const accuracy = e.coords.accuracy;
+        const lat = e.coords.latitude;
+        const lon = e.coords.longitude;
+
+        // 現在地にマーカーと円を表示
+        L.marker([lat, lon]).addTo(map)
+            .bindPopup("現在地").openPopup();
+
+        L.circle([lat, lon], {
+            color: 'blue',
+            fillColor: '#30f',
+            fillOpacity: 0.1,
+            radius: 400 // 探索範囲の円（400m）
+        }).addTo(map);
+
+        map.setView([lat, lon], 16);
+
+        // カフェを検索
+        findCafes(lat, lon);
+    }
+
+    function onLocationError(e) {
+        infoDiv.innerHTML = "位置情報を取得できませんでした。<br>" + e.message;
+        // フォールバックとして東京駅周辺などを検索してもいいが、今回はエラーを表示するのみ
+    }
+
+    // 位置情報を取得
+    if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(onLocationFound, onLocationError);
+    } else {
+        infoDiv.innerHTML = "お使いのブラウザはGeolocationに対応していません。";
+    }
+
+</script>
+
+</body>
+</html>
